@@ -21,13 +21,5 @@ namespace System.Linq
 
             return source.Select(x => (TResult)x);
         }
-
-        public static IAsyncEnumerable<TType> OfType<TType>(this IAsyncEnumerable<object> source)
-        {
-            if (source == null)
-                throw new ArgumentNullException(nameof(source));
-
-            return source.Where(x => x is TType).Cast<TType>();
-        }
     }
 }
