@@ -15,18 +15,7 @@ namespace Tests
         [Fact]
         public void Create_Null()
         {
-            AssertThrows<ArgumentNullException>(() => AsyncEnumerable.CreateEnumerable<int>(default(Func<IAsyncEnumerator<int>>)));
             AssertThrows<ArgumentNullException>(() => AsyncEnumerable.CreateEnumerator<int>(null, () => 3, () => Task.FromResult(true)));
-        }
-
-        [Fact]
-        public void Create_Iterator_Throws()
-        {
-            var iter = AsyncEnumerable.CreateEnumerator<int>(() => Task.FromResult(true), () => 3, () => Task.FromResult(true));
-
-            var enu = (IAsyncEnumerable<int>)iter;
-
-            AssertThrows<NotSupportedException>(() => enu.GetAsyncEnumerator());
         }
     }
 }
