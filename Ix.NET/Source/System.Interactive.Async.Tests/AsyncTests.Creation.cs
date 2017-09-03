@@ -11,10 +11,5 @@ namespace Tests
 {
     public partial class AsyncTests
     {
-        [Fact]
-        public void Create_Null()
-        {
-            AssertThrows<ArgumentNullException>(() => AsyncEnumerable.CreateEnumerable<int>(default(Func<IAsyncEnumerator<int>>)));
-        }
     }
 }
