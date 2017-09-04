@@ -17,7 +17,7 @@ namespace System.Linq
             return source.Select(x => x);
         }
 
-        public static IAsyncEnumerable<TValue> Throw<TValue>(Exception exception)
+        private static IAsyncEnumerable<TValue> Throw<TValue>(Exception exception)
         {
             if (exception == null)
                 throw new ArgumentNullException(nameof(exception));
