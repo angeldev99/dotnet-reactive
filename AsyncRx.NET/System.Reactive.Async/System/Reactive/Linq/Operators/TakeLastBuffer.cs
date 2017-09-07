@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for more information. 
 
 using System.Collections.Generic;
-using System.Linq;
 using System.Reactive.Concurrency;
 using System.Threading.Tasks;
 
@@ -85,7 +84,16 @@ namespace System.Reactive.Linq
                 observer.OnErrorAsync,
                 async () =>
                 {
-                    await observer.OnNextAsync(queue.ToList()).ConfigureAwait(false);
+                    var n = queue.Count;
+
+                    var res = new List<TSource>(n);
+
+                    while (queue.Count > 0)
+                    {
+                        res.Add(queue.Dequeue());
+                    }
+
+                    await observer.OnNextAsync(res).ConfigureAwait(false);
                     await observer.OnCompletedAsync().ConfigureAwait(false);
                 }
             );
