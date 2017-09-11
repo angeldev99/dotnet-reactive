@@ -90,12 +90,12 @@ namespace System.Reactive.Linq
 
                         await scheduler.Delay(delay, ct).RendezVous(scheduler);
 
-                        await observer.OnNextAsync(next.Value).ConfigureAwait(false);
+                        await observer.OnNextAsync(next.Value).RendezVous(scheduler);
                     }
 
                     if (queue.Count == 0 && isDone)
                     {
-                        await observer.OnCompletedAsync().ConfigureAwait(false);
+                        await observer.OnCompletedAsync().RendezVous(scheduler);
                         break;
                     }
                 }
