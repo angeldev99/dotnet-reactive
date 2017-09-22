@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace System.Reactive.Subjects
 {
-    public class SequentialSimpleAsyncSubject<T> : SimpleAsyncSubject<T>
+    public sealed class SequentialSimpleAsyncSubject<T> : SimpleAsyncSubject<T>
     {
         protected override async Task OnCompletedAsyncCore(IEnumerable<IAsyncObserver<T>> observers)
         {

@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace System.Reactive.Subjects
 {
-    public class ConcurrentAsyncAsyncSubject<T> : AsyncAsyncSubject<T>
+    public sealed class ConcurrentAsyncAsyncSubject<T> : AsyncAsyncSubject<T>
     {
         protected override Task OnCompletedAsyncCore(IEnumerable<IAsyncObserver<T>> observers) => Task.WhenAll(observers.Select(observer => observer.OnCompletedAsync()));
 
