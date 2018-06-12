@@ -1,4 +1,8 @@
-﻿using System;
+﻿// Licensed to the .NET Foundation under one or more agreements.
+// The .NET Foundation licenses this file to you under the Apache 2.0 License.
+// See the LICENSE file in the project root for more information. 
+
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reactive.Disposables;
@@ -44,19 +48,18 @@ namespace System.Reactive.Linq.ObservableImpl
                 return Disposable.Empty;
             }
 
-            var parent = new MainObserver(observer, source, new SerializedObserver(errorSignals));
+            var parent = new MainObserver(observer, source, new RedoSerializedObserver<Exception>(errorSignals));
 
             var d = redo.SubscribeSafe(parent.handlerObserver);
-            parent.handlerObserver.OnSubscribe(d);
+            Disposable.SetSingle(ref parent.handlerUpstream, d);
 
             parent.HandlerNext();
 
             return parent;
         }
 
-        sealed class MainObserver : IObserver<T>, IDisposable
+        sealed class MainObserver : Sink<T>, IObserver<T>
         {
-            readonly IObserver<T> downstream;
 
             readonly IObserver<Exception> errorSignal;
 
@@ -65,6 +68,7 @@ namespace System.Reactive.Linq.ObservableImpl
             readonly IObservable<T> source;
 
             IDisposable upstream;
+            internal IDisposable handlerUpstream;
 
             int trampoline;
 
@@ -72,85 +76,49 @@ namespace System.Reactive.Linq.ObservableImpl
 
             Exception error;
 
-            internal MainObserver(IObserver<T> downstream, IObservable<T> source, IObserver<Exception> errorSignal)
+            internal MainObserver(IObserver<T> downstream, IObservable<T> source, IObserver<Exception> errorSignal) : base(downstream)
             {
-                this.downstream = downstream;
                 this.source = source;
                 this.errorSignal = errorSignal;
                 this.handlerObserver = new HandlerObserver(this);
             }
 
-            public void Dispose()
+            protected override void Dispose(bool disposing)
             {
-                Disposable.TryDispose(ref upstream);
-                handlerObserver.Dispose();
+                if (disposing)
+                {
+                    Disposable.TryDispose(ref upstream);
+                    Disposable.TryDispose(ref handlerUpstream); 
+                }
+                base.Dispose(disposing);
             }
 
             public void OnCompleted()
             {
-                if (Interlocked.Increment(ref halfSerializer) == 1)
-                {
-                    downstream.OnCompleted();
-                    Dispose();
-                }
+                HalfSerializer.ForwardOnCompleted(this, ref halfSerializer, ref this.error);
             }
 
             public void OnError(Exception error)
             {
-                for (; ; )
+                if (Disposable.TrySetSerial(ref upstream, null))
                 {
-                    var d = Volatile.Read(ref upstream);
-                    if (d == BooleanDisposable.True)
-                    {
-                        break;
-                    }
-                    if (Interlocked.CompareExchange(ref upstream, null, d) == d)
-                    {
-                        errorSignal.OnNext(error);
-                        d.Dispose();
-                        break;
-                    }
+                    errorSignal.OnNext(error);
                 }
             }
 
             public void OnNext(T value)
             {
-                if (Interlocked.CompareExchange(ref halfSerializer, 1, 0) == 0)
-                {
-                    downstream.OnNext(value);
-                    if (Interlocked.Decrement(ref halfSerializer) != 0)
-                    {
-                        var ex = error;
-                        if (ex == null)
-                        {
-                            downstream.OnCompleted();
-                        }
-                        else
-                        {
-                            downstream.OnError(ex);
-                        }
-                        Dispose();
-                    }
-                }
+                HalfSerializer.ForwardOnNext(this, value, ref halfSerializer, ref this.error);
             }
 
             internal void HandlerError(Exception error)
             {
-                this.error = error;
-                if (Interlocked.Increment(ref halfSerializer) == 1)
-                {
-                    downstream.OnError(error);
-                    Dispose();
-                }
+                HalfSerializer.ForwardOnError(this, error, ref halfSerializer, ref this.error);
             }
 
             internal void HandlerComplete()
             {
-                if (Interlocked.Increment(ref halfSerializer) == 1)
-                {
-                    downstream.OnCompleted();
-                    Dispose();
-                }
+                HalfSerializer.ForwardOnCompleted(this, ref halfSerializer, ref this.error);
             }
 
             internal void HandlerNext()
@@ -171,37 +139,23 @@ namespace System.Reactive.Linq.ObservableImpl
                 }
             }
 
-            internal sealed class HandlerObserver : IObserver<U>, IDisposable
+            internal sealed class HandlerObserver : IObserver<U>
             {
                 readonly MainObserver main;
-
-                IDisposable upstream;
 
                 internal HandlerObserver(MainObserver main)
                 {
                     this.main = main;
                 }
 
-                internal void OnSubscribe(IDisposable d)
-                {
-                    Disposable.SetSingle(ref upstream, d);
-                }
-
-                public void Dispose()
-                {
-                    Disposable.TryDispose(ref upstream);
-                }
-
                 public void OnCompleted()
                 {
                     main.HandlerComplete();
-                    Dispose();
                 }
 
                 public void OnError(Exception error)
                 {
                     main.HandlerError(error);
-                    Dispose();
                 }
 
                 public void OnNext(U value)
@@ -210,96 +164,96 @@ namespace System.Reactive.Linq.ObservableImpl
                 }
             }
         }
+    }
 
-        sealed class SerializedObserver : IObserver<Exception>
+    internal sealed class RedoSerializedObserver<X> : IObserver<X>
+    {
+        readonly IObserver<X> downstream;
+
+        int wip;
+
+        Exception terminalException;
+
+        static readonly Exception DONE = new Exception();
+
+        static readonly Exception SIGNALED = new Exception();
+
+        readonly ConcurrentQueue<X> queue;
+
+        internal RedoSerializedObserver(IObserver<X> downstream)
         {
-            readonly IObserver<Exception> downstream;
+            this.downstream = downstream;
+            this.queue = new ConcurrentQueue<X>();
+        }
 
-            int wip;
-
-            Exception terminalException;
-
-            static readonly Exception DONE = new Exception();
-
-            static readonly Exception SIGNALED = new Exception();
-
-            readonly ConcurrentQueue<Exception> queue;
-
-            internal SerializedObserver(IObserver<Exception> downstream)
+        public void OnCompleted()
+        {
+            if (Interlocked.CompareExchange(ref terminalException, DONE, null) == null)
             {
-                this.downstream = downstream;
-                this.queue = new ConcurrentQueue<Exception>();
-            }
-
-            public void OnCompleted()
-            {
-                if (Interlocked.CompareExchange(ref terminalException, DONE, null) == null)
-                {
-                    Drain();
-                }
-            }
-
-            public void OnError(Exception error)
-            {
-                if (Interlocked.CompareExchange(ref terminalException, error, null) == null)
-                {
-                    Drain();
-                }
-            }
-
-            public void OnNext(Exception value)
-            {
-                queue.Enqueue(value);
                 Drain();
             }
+        }
 
-            void Clear()
+        public void OnError(Exception error)
+        {
+            if (Interlocked.CompareExchange(ref terminalException, error, null) == null)
             {
-                while (queue.TryDequeue(out var _)) ;
+                Drain();
+            }
+        }
+
+        public void OnNext(X value)
+        {
+            queue.Enqueue(value);
+            Drain();
+        }
+
+        void Clear()
+        {
+            while (queue.TryDequeue(out var _)) ;
+        }
+
+        void Drain()
+        {
+            if (Interlocked.Increment(ref wip) != 1)
+            {
+                return;
             }
 
-            void Drain()
+            int missed = 1;
+
+            for (; ; )
             {
-                if (Interlocked.Increment(ref wip) != 1)
+                var ex = Volatile.Read(ref terminalException);
+                if (ex != null)
                 {
-                    return;
+                    if (ex != SIGNALED)
+                    {
+                        Interlocked.Exchange(ref terminalException, SIGNALED);
+                        if (ex != DONE)
+                        {
+                            downstream.OnError(ex);
+                        }
+                        else
+                        {
+                            downstream.OnCompleted();
+                        }
+                    }
+                    Clear();
+                }
+                else
+                {
+                    while (queue.TryDequeue(out var item))
+                    {
+                        downstream.OnNext(item);
+                    }
                 }
 
-                int missed = 1;
 
-                for (; ; )
+                missed = Interlocked.Add(ref wip, -missed);
+                if (missed == 0)
                 {
-                    var ex = Volatile.Read(ref terminalException);
-                    if (ex != null)
-                    {
-                        if (ex != SIGNALED)
-                        {
-                            Interlocked.Exchange(ref terminalException, SIGNALED);
-                            if (ex != DONE)
-                            {
-                                downstream.OnError(ex);
-                            }
-                            else
-                            {
-                                downstream.OnCompleted();
-                            }
-                        }
-                        Clear();
-                    }
-                    else
-                    {
-                        while (queue.TryDequeue(out var item))
-                        {
-                            downstream.OnNext(item);
-                        }
-                    }
-                        
-
-                    missed = Interlocked.Add(ref wip, -missed);
-                    if (missed == 0)
-                    {
-                        break;
-                    }
+                    break;
                 }
             }
         }
