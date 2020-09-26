@@ -63,7 +63,7 @@ namespace System.Threading.Tasks
                         {
                             Invoke();
 
-                            return Task.CompletedTask;
+                            return default;
                         }, _token);
                     }
                     else
@@ -136,7 +136,7 @@ namespace System.Threading.Tasks
                         {
                             Invoke();
 
-                            return Task.CompletedTask;
+                            return default;
                         }, _token);
                     }
                     else
